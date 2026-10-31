@@ -80,6 +80,15 @@ const communityTimeTableSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    // The publisher's own course window, so importers get the real dates.
+    courseStart: {
+      type: Date,
+      default: null,
+    },
+    courseEnd: {
+      type: Date,
+      default: null,
+    },
     lastActivityAt: {
       type: Date,
       default: Date.now,

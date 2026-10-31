@@ -20,6 +20,15 @@ interface ImportRequestBody {
   };
 }
 
+function toValidDate(value: any): Date | null {
+  if (!value) {
+    return null;
+  }
+
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function toDateString(date: Date | string): string {
   return new Date(date).toDateString();
 }
@@ -53,12 +62,36 @@ export async function POST(req: NextRequest) {
     }
 
     const now = new Date();
-    const courseStart = body.user.courseStart
-      ? new Date(body.user.courseStart)
-      : new Date(now.getFullYear(), now.getMonth(), 1);
-    const courseEnd = body.user.courseEnd
-      ? new Date(body.user.courseEnd)
-      : new Date(now.getFullYear(), now.getMonth() + 4, 0);
+
+    // Dates published with the timetable win. Older rows have none, so fall
+    // back to the publisher's account, then the importer's value, then a
+    // sensible default window.
+    const publisher: any =
+      !source.courseStart || !source.courseEnd
+        ? await User.findOne({ email: source.publishedByEmail })
+            .select("courseStart courseEnd")
+            .lean()
+        : null;
+    const courseStart =
+      toValidDate(source.courseStart) ??
+      toValidDate(publisher?.courseStart) ??
+      toValidDate(body.user.courseStart) ??
+      new Date(now.getFullYear(), now.getMonth(), 1);
+    const courseEnd =
+      toValidDate(source.courseEnd) ??
+      toValidDate(publisher?.courseEnd) ??
+      toValidDate(body.user.courseEnd) ??
+      new Date(now.getFullYear(), now.getMonth() + 4, 0);
+
+    if (courseEnd < courseStart) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Course end date must be after the start date",
+        },
+        { status: 400 },
+      );
+    }
 
     const existingUser = await User.findOne({ email: body.user.email });
 

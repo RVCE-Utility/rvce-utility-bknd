@@ -4,6 +4,7 @@ import {
   CommunityTimeTable,
   CommunityTimeTableVote,
 } from "@/lib/models/communityTimetable";
+import User from "@/lib/models/user";
 
 export async function GET(
   req: NextRequest,
@@ -23,6 +24,17 @@ export async function GET(
         { success: false, message: "Timetable not found" },
         { status: 404 },
       );
+    }
+
+    // Older rows were published without dates; show the publisher's current ones.
+    if (!doc.courseStart || !doc.courseEnd) {
+      const publisher: any = await User.findOne({
+        email: doc.publishedByEmail,
+      })
+        .select("courseStart courseEnd")
+        .lean();
+      doc.courseStart = doc.courseStart || publisher?.courseStart || null;
+      doc.courseEnd = doc.courseEnd || publisher?.courseEnd || null;
     }
 
     const userEmail = new URL(req.url).searchParams.get("userEmail");
