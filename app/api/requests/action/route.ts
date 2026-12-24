@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import Request from "@/lib/models/requests";
 import User from "@/lib/models/user";
 import { sendTelegramNotification } from "@/lib/utils";
+import { denyUnlessOwner } from "@/lib/auth";
+import connectDB from "@/lib/mongodb";
 
 // Types for better type safety
 interface RequestBody {
@@ -109,6 +111,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    await connectDB();
+
     // Find request with error handling
     const request = await Request.findById(requestId);
     if (!request) {
@@ -117,6 +121,9 @@ export async function POST(req: NextRequest) {
         { status: 404 }
       );
     }
+
+    const denied = await denyUnlessOwner(req, request.user);
+    if (denied) return denied;
 
     // Find document
     const document = request.documents.find(
@@ -137,6 +144,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { success: false, message: "File not found" },
         { status: 404 }
+      );
+    }
+
+    // Once the requester or an admin has decided, it can't be changed here
+    if (file.status !== "pending") {
+      return NextResponse.json(
+        { success: false, message: "This file has already been reviewed" },
+        { status: 409 }
       );
     }
 

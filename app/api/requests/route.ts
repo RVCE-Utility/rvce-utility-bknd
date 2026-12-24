@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import Request from "@/lib/models/requests";
 import mongoose from "mongoose";
 import User from "@/lib/models/user";
+import { submitterEmail } from "@/lib/auth";
 
 let isConnected = false;
 
@@ -63,9 +64,10 @@ export async function POST(request: NextRequest) {
   await connectDB();
   try {
     const body = await request.json();
+    const email = await submitterEmail(request, body.email);
 
     const newRequest = new Request({
-      user: body.email,
+      user: email,
       subject: body.subject,
       subjectCode: body.subjectCode,
       branch: body.branch,
@@ -75,14 +77,14 @@ export async function POST(request: NextRequest) {
       status: "pending",
     });
     const savedRequest = await newRequest.save();
-    const user = await User.findOne({ email: body.email });
+    const user = await User.findOne({ email });
     if (user) {
       user.requests.push(savedRequest._id);
       await user.save();
     } else {
       const newUser = new User({
         name: body.fullName,
-        email: body.email,
+        email,
         imageUrl: body.image,
         requests: [savedRequest._id],
       });

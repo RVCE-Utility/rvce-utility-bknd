@@ -5,6 +5,8 @@ import { Readable } from "stream";
 import Request from "@/lib/models/requests";
 import User from "@/lib/models/user";
 import { sendMail } from "@/lib/sendMail";
+import { submitterEmail } from "@/lib/auth";
+import connectDB from "@/lib/mongodb";
 
 interface UserProp {
   fullName: string;
@@ -162,6 +164,7 @@ export async function POST(req: NextRequest) {
       contributedAt,
     } = await req.json();
 
+    await connectDB();
     const request = await Request.findById(reqId);
     const document = request.documents.find((doc: any) => doc.id === docId);
     if (!document) {
@@ -180,6 +183,8 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    user.email = await submitterEmail(req, user.email);
 
     // Update user upload record - using subjectCode as the subject parameter
     await userUpload(

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { userUpload } from "@/app/actions/userUpload";
 import { Readable } from "stream";
 import { sendTelegramNotification } from "@/lib/utils";
+import { submitterEmail } from "@/lib/auth";
 
 interface UserProp {
   fullName: string;
@@ -304,7 +305,8 @@ export async function POST(req: NextRequest) {
     const { responseData, subjectName, user, uploadSessionId } =
       await req.json();
 
-    // console.log(responseData);
+    user.email = await submitterEmail(req, user.email);
+
     await userUpload(user, subjectName, uploadSessionId, responseData);
 
     // Notify after successful upload
