@@ -2,11 +2,9 @@ import { ContributionCard } from "@/components/ContributionCard";
 
 export default function PendingContributions({
   contributions,
-  onStatusUpdate,
   isRequestContribution = false,
 }: {
   contributions: any[];
-  onStatusUpdate: any;
   isRequestContribution?: boolean;
 }) {
   if (!contributions.length) return null;
@@ -20,7 +18,6 @@ export default function PendingContributions({
           <ContributionCard
             key={contribution._id}
             contribution={contribution}
-            onStatusUpdate={onStatusUpdate}
             isRequestContribution={isRequestContribution}
           />
         ))}

@@ -1,3 +1,5 @@
+import { TREE_PATH, type TreeNode } from "@/lib/library";
+
 // Validate required environment variables
 if (!process.env.GITHUB_TOKEN) {
   throw new Error("GITHUB_TOKEN is not set in environment variables");
@@ -64,10 +66,25 @@ export async function getGitHubFile(path: string): Promise<{
 
     const data: GitHubFileResponse = await response.json();
 
-    // Decode base64 content
-    const decodedContent = Buffer.from(data.content, "base64").toString(
-      "utf-8",
-    );
+    // The contents API returns an empty body for files over 1 MB; the blob API
+    // serves up to 100 MB and is pinned to the same sha.
+    let base64 = data.content;
+    if (data.encoding !== "base64") {
+      const blob = await fetch(
+        `${GITHUB_API_BASE}/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/git/blobs/${data.sha}`,
+        {
+          headers: {
+            Accept: "application/vnd.github+json",
+            Authorization: `Bearer ${GITHUB_TOKEN}`,
+            "X-GitHub-Api-Version": "2022-11-28",
+          },
+        },
+      );
+      if (!blob.ok) throw new Error(`GitHub API error: ${blob.status} - blob`);
+      base64 = (await blob.json()).content;
+    }
+
+    const decodedContent = Buffer.from(base64, "base64").toString("utf-8");
 
     // Parse JSON if applicable
     let content;
@@ -85,6 +102,14 @@ export async function getGitHubFile(path: string): Promise<{
     console.error("Error fetching GitHub file:", error);
     throw error;
   }
+}
+
+/** Reads the published resource tree, refusing anything unreadable or empty. */
+export async function readTree(): Promise<{ content: TreeNode[]; sha: string }> {
+  const { content, sha } = await getGitHubFile(TREE_PATH);
+  if (!Array.isArray(content) || content.length === 0)
+    throw new Error("Published resource file could not be read");
+  return { content, sha };
 }
 
 /**

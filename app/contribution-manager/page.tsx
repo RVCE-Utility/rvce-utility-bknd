@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { ContributionCard } from "@/components/ContributionCard";
+import { ReviewQueue } from "@/components/ReviewGroup";
+import { FolderOption } from "@/lib/library";
 import { Search, RefreshCw, Users, FileText, Filter } from "lucide-react";
 import { toast } from "sonner";
 import PendingContributions from "./PendingContributions";
@@ -44,12 +45,20 @@ export default function ContributionManager() {
   const [requestContributions, setRequestContributions] = useState<
     Contribution[]
   >([]);
+  const [folders, setFolders] = useState<FolderOption[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState("open");
 
   useEffect(() => {
     fetchContributions();
+    fetch("/api/contributions/folders")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) throw new Error(data.error);
+        setFolders(data.folders);
+      })
+      .catch(() => toast.error("Failed to load the folder list"));
   }, []);
 
   const fetchContributions = async () => {
@@ -75,64 +84,6 @@ export default function ContributionManager() {
       console.error("Error fetching contributions:", error);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleStatusUpdate = async (
-    contributionId: string,
-    status: string,
-    rejectionComment?: string,
-    sendEmail?: boolean,
-    adminComment?: string
-  ) => {
-    try {
-      const isRequestContribution = activeTab === "request";
-      const contribution = isRequestContribution
-        ? requestContributions.find((c) => c._id === contributionId)
-        : openContributions.find((c) => c._id === contributionId);
-
-      const response = await fetch("/api/contributions/status", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contributionId,
-          status,
-          rejectionComment,
-          isRequestContribution,
-          requestId: contribution?.requestId,
-          documentId: contribution?.documentId,
-          sendEmail,
-          adminComment,
-        }),
-      });
-
-      if (response.ok) {
-        // Update local state
-        if (isRequestContribution) {
-          setRequestContributions((prev) =>
-            prev.map((c) =>
-              c._id === contributionId
-                ? { ...c, status: status as any, rejectionComment }
-                : c
-            )
-          );
-        } else {
-          setOpenContributions((prev) =>
-            prev.map((c) =>
-              c._id === contributionId
-                ? { ...c, status: status as any, rejectionComment }
-                : c
-            )
-          );
-        }
-
-        toast.success(`Contribution ${status} successfully`);
-      } else {
-        toast.error("Failed to update contribution status");
-      }
-    } catch (error) {
-      toast.error("Failed to update contribution status");
-      console.error("Error updating contribution status:", error);
     }
   };
 
@@ -273,17 +224,18 @@ export default function ContributionManager() {
               </CardContent>
             </Card>
 
-            <PendingContributions
+            <ReviewQueue
+              title="Pending Contributions"
               contributions={openContributions.filter(
                 (c) => c.status === "pending"
               )}
-              onStatusUpdate={handleStatusUpdate}
+              folders={folders}
+              onDone={fetchContributions}
             />
             <ReviewingContributions
               contributions={openContributions.filter(
                 (c) => c.status === "reviewing"
               )}
-              onStatusUpdate={handleStatusUpdate}
             />
             <ApprovedContributions
               contributions={openContributions.filter(
@@ -342,15 +294,15 @@ export default function ContributionManager() {
               contributions={requestContributions.filter(
                 (c) => c.status === "pending"
               )}
-              onStatusUpdate={handleStatusUpdate}
               isRequestContribution={true}
             />
-            <ReviewingContributions
+            <ReviewQueue
+              title="Accepted by the requester, ready to publish"
               contributions={requestContributions.filter(
                 (c) => c.status === "reviewing"
               )}
-              onStatusUpdate={handleStatusUpdate}
-              isRequestContribution={true}
+              folders={folders}
+              onDone={fetchContributions}
             />
             <ApprovedContributions
               contributions={requestContributions.filter(

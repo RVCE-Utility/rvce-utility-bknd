@@ -1,335 +1,132 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/lib/mongodb";
-import User from "@/lib/models/user";
-import Request from "@/lib/models/requests";
-import { sendMail } from "@/lib/sendMail";
-import Contributors from "@/lib/models/contibutors";
+import {
+  ContributionRef,
+  LoadedContribution,
+  creditContributor,
+  loadContribution,
+  sendDecisionEmail,
+} from "@/lib/contributions";
+import { readTree, updateGitHubFile } from "@/lib/github";
+import { moveFile } from "@/lib/google-drive";
+import { listFolders, placeFiles, TREE_PATH, TreeNode } from "@/lib/library";
 
-interface FileDocument {
-  fileId: string;
-  status: string;
+export const maxDuration = 60;
+
+interface Body {
+  items: (ContributionRef & { fileName?: string })[];
+  status: "approved" | "rejected";
+  folderId?: string;
   rejectionComment?: string;
-  contributedBy: string;
+  sendEmail?: boolean;
+  adminComment?: string;
 }
 
-interface DocumentItem {
-  id: string;
-  files: FileDocument[];
-}
+const fail = (error: string, status: number) =>
+  NextResponse.json({ error }, { status });
 
+/**
+ * Approve: move in Drive -> publish tree -> credit -> mark approved -> email.
+ * The status is written last and every earlier step is repeatable, so a failed
+ * approval stays in the queue and can simply be retried.
+ */
 export async function POST(request: NextRequest) {
   try {
+    const body: Body = await request.json();
+    const { items, status, folderId, rejectionComment } = body;
+
+    if (!Array.isArray(items) || items.length === 0)
+      return fail("No files selected", 400);
+    if (status !== "approved" && status !== "rejected")
+      return fail("Invalid status", 400);
+    if (status === "approved" && !folderId)
+      return fail("Choose a destination folder", 400);
+    if (status === "rejected" && !rejectionComment?.trim())
+      return fail("A rejection reason is required", 400);
+
     await connectDB();
 
-    const {
-      contributionId,
-      status,
-      rejectionComment,
-      isRequestContribution,
-      requestId,
-      documentId,
-      sendEmail, // NEW
-      adminComment, // NEW
-    } = await request.json();
-
-    if (isRequestContribution) {
-      // Update request contribution
-      const requestDoc = await Request.findById(requestId);
-      if (!requestDoc) {
-        return NextResponse.json(
-          { error: "Request not found" },
-          { status: 404 }
-        );
-      }
-
-      const document = requestDoc.documents.id(documentId);
-      if (!document) {
-        return NextResponse.json(
-          { error: "Document not found" },
-          { status: 404 }
-        );
-      }
-
-      const file = document.files.id(contributionId);
-      if (!file) {
-        return NextResponse.json({ error: "File not found" }, { status: 404 });
-      }
-
-      file.status = status;
-      if (rejectionComment) {
-        file.rejectionComment = rejectionComment;
-      }
-
-      if (status === "approved") {
-        const contributor = await Contributors.findOne({
-          email: file.contributedBy,
-        });
-
-        const resource = {
-          fileId: file.fileId,
-          fileType: file.docType, // Ensure this is a valid type
-        };
-
-        if (contributor) {
-          // Prevent duplicate fileId entries
-          if (
-            !contributor.resources.some((r: any) => r.fileId === file.fileId)
-          ) {
-            contributor.resources.push(resource);
-            await contributor.save();
-          }
-        } else {
-          const newContributor = new Contributors({
-            name: file.contributedBy,
-            email: file.contributedBy,
-            resources: [resource],
-          });
-          await newContributor.save();
-        }
-      }
-
-      // Send email if approved or rejected and sendEmail is true
-      if (sendEmail && (status === "approved" || status === "rejected")) {
-        // Fetch the contributed user
-        const contributedUser = await User.findOne({
-          email: file.contributedBy,
-        });
-        const recipientName = contributedUser?.name || file.contributedBy;
-        const fileName = file.fileName || "the contributed file";
-        const previewLink =
-          file.webViewLink || "https://rvce-utility.vercel.app";
-        let subject = "";
-        let html = "";
-        let text = "";
-        if (status === "approved") {
-          subject = "[RVCE Utility] Your Contribution Has Been Accepted!";
-          html = `
-            <div style="font-family: Arial, sans-serif; background: #f9f9f9; padding: 24px; border-radius: 8px; max-width: 600px; margin: auto;">
-              <h2 style="color: #2d4a7a;">Your Contribution Has Been Accepted!</h2>
-              <p>Hi <strong>${recipientName}</strong>,</p>
-              <p>Your contribution <b>${fileName}</b> to a request on <b>RVCE Utility</b> has been <b>approved</b> by the admin!</p>
-              <p>The file has been merged with the main files, you can find out the file in the respective folder.</p>
-              <ul style="padding-left: 20px;">
-                <li><b>File Name:</b> ${fileName}</li>
-                <li><b>Status:</b> Approved</li>
-                <li><b>Preview Link:</b> <a href="${previewLink}" target="_blank">View Resource</a></li>
-              </ul>
-              ${
-                adminComment
-                  ? `<div style='margin-top:16px;'><b>Admin Comment:</b><br/>${adminComment}</div>`
-                  : ""
-              }
-              <div style="margin: 32px 0 16px 0; text-align: center;">
-                <a href="https://rvce-utility.vercel.app/contributors" style="background: #2d4a7a; color: #fff; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block;">Go to RVCE Utility</a>
-              </div>
-              <p style="margin-top: 24px;">Thank you for your valuable contribution.<br/>— The RVCE Utility Team</p>
-            </div>
-          `;
-          text = `Hi ${recipientName},\n\nYour contribution \"${fileName}\" to a request on RVCE Utility has been approved by the admin!\n\nThe file has been merged with the main files, you can find out the file in the respective folder.\n\nFile Name: ${fileName}\nStatus: Approved\nPreview Link: ${previewLink}\n${
-            adminComment ? `\nAdmin Comment: ${adminComment}\n` : ""
-          }\nYou can visit RVCE Utility at: https://rvce-utility.vercel.app/contributors\n\nThank you for your valuable contribution.\n— The RVCE Utility Team`;
-        } else if (status === "rejected") {
-          subject = "[RVCE Utility] Your Contribution Has Been Rejected";
-          html = `
-            <div style="font-family: Arial, sans-serif; background: #f9f9f9; padding: 24px; border-radius: 8px; max-width: 600px; margin: auto;">
-              <h2 style="color: #b91c1c;">Your Contribution Has Been Rejected</h2>
-              <p>Hi <strong>${recipientName}</strong>,</p>
-              <p>Your contribution <b>${fileName}</b> to a request on <b>RVCE Utility</b> has been <b>rejected</b> by the admin.</p>
-              <ul style="padding-left: 20px;">
-                <li><b>File Name:</b> ${fileName}</li>
-                <li><b>Status:</b> Rejected</li>
-                <li><b>Preview Link:</b> <a href="${previewLink}" target="_blank">View Resource</a></li>
-              </ul>
-              ${
-                adminComment
-                  ? `<div style='margin-top:16px;'><b>Admin Comment:</b><br/>${adminComment}</div>`
-                  : ""
-              }
-              <div style="margin: 32px 0 16px 0; text-align: center;">
-                <a href="https://rvce-utility.vercel.app/contributors" style="background: #b91c1c; color: #fff; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block;">Go to RVCE Utility</a>
-              </div>
-              <p style="margin-top: 24px;">If you have questions, please contact the admin.<br/>— The RVCE Utility Team</p>
-            </div>
-          `;
-          text = `Hi ${recipientName},\n\nYour contribution \"${fileName}\" to a request on RVCE Utility has been rejected by the admin.\n\nFile Name: ${fileName}\nStatus: Rejected\nPreview Link: ${previewLink}\n${
-            adminComment ? `\nAdmin Comment: ${adminComment}\n` : ""
-          }\nYou can visit RVCE Utility at: https://rvce-utility.vercel.app/contributors\n\nIf you have questions, please contact the admin.\n— The RVCE Utility Team`;
-        }
-        await sendMail({
-          to: file.contributedBy,
-          subject,
-          text,
-          html,
-        });
-      }
-
-      // Determine the overall status of the request based on file statuses
-      const overallStatus = determineRequestStatus(requestDoc.documents);
-      requestDoc.status = overallStatus;
-
-      await requestDoc.save();
-
-      // Also update in user's contribution array
-      const user = await User.findOne({ email: file.contributedBy });
-      if (user) {
-        const userContribution = user.contribution.find(
-          (c: any) => c.fileId === file.fileId
-        );
-        if (userContribution) {
-          userContribution.status = status;
-          if (rejectionComment) {
-            userContribution.rejectionComment = rejectionComment;
-          }
-          await user.save();
-        }
-      }
-    } else {
-      // Update open contribution
-      const user = await User.findOne({ "contribution._id": contributionId });
-      if (!user) {
-        return NextResponse.json(
-          { error: "Contribution not found" },
-          { status: 404 }
-        );
-      }
-
-      const contribution = user.contribution.id(contributionId);
-      if (!contribution) {
-        return NextResponse.json(
-          { error: "Contribution not found" },
-          { status: 404 }
-        );
-      }
-
-      contribution.status = status;
-      if (rejectionComment) {
-        contribution.rejectionComment = rejectionComment;
-      }
-
-      if (status === "approved") {
-        const contributor = await Contributors.findOne({
-          email: user.email,
-        });
-
-        const resource = {
-          fileId: contribution.fileId,
-          fileType: contribution.docType, // Ensure this is a valid type
-        };
-
-        if (contributor) {
-          // Prevent duplicate fileId entries
-          if (
-            !contributor.resources.some(
-              (r: any) => r.fileId === contribution.fileId
-            )
-          ) {
-            contributor.resources.push(resource);
-            await contributor.save();
-          }
-        } else {
-          const newContributor = new Contributors({
-            name: user.name || user.email,
-            email: user.email,
-            resources: [resource],
-          });
-          await newContributor.save();
-        }
-      }
-
-      // Send email if approved or rejected and sendEmail is true
-      if (sendEmail && (status === "approved" || status === "rejected")) {
-        const recipientName = user.name || user.email;
-        const fileName = contribution.fileName || "the contributed file";
-        const previewLink =
-          contribution.webViewLink || "https://rvce-utility.vercel.app";
-        let subject = "";
-        let html = "";
-        let text = "";
-        if (status === "approved") {
-          subject = "[RVCE Utility] Your Contribution Has Been Accepted!";
-          html = `
-            <div style="font-family: Arial, sans-serif; background: #f9f9f9; padding: 24px; border-radius: 8px; max-width: 600px; margin: auto;">
-              <h2 style="color: #2d4a7a;">Your Contribution Has Been Accepted!</h2>
-              <p>Hi <strong>${recipientName}</strong>,</p>
-              <p>Your open contribution <b>${fileName}</b> on <b>RVCE Utility</b> has been <b>approved</b> by the admin!</p>
-              <p>The file has been merged with the main files, you can find out the file in the respective folder.</p>
-              <ul style="padding-left: 20px;">
-                <li><b>File Name:</b> ${fileName}</li>
-                <li><b>Status:</b> Approved</li>
-                <li><b>Preview Link:</b> <a href="${previewLink}" target="_blank">View Resource</a></li>
-              </ul>
-              ${
-                adminComment
-                  ? `<div style='margin-top:16px;'><b>Admin Comment:</b><br/>${adminComment}</div>`
-                  : ""
-              }
-              <div style="margin: 32px 0 16px 0; text-align: center;">
-                <a href="https://rvce-utility.vercel.app/contributors" style="background: #2d4a7a; color: #fff; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block;">Go to RVCE Utility</a>
-              </div>
-              <p style="margin-top: 24px;">Thank you for your valuable contribution.<br/>— The RVCE Utility Team</p>
-            </div>
-          `;
-          text = `Hi ${recipientName},\n\nYour open contribution \"${fileName}\" on RVCE Utility has been approved by the admin!\n\nThe file has been merged with the main files, you can find out the file in the respective folder.\n\nFile Name: ${fileName}\nStatus: Approved\nPreview Link: ${previewLink}\n${
-            adminComment ? `\nAdmin Comment: ${adminComment}\n` : ""
-          }\nYou can visit RVCE Utility at: https://rvce-utility.vercel.app/contributors\n\nThank you for your valuable contribution.\n— The RVCE Utility Team`;
-        } else if (status === "rejected") {
-          subject = "[RVCE Utility] Your Contribution Has Been Rejected";
-          html = `
-            <div style="font-family: Arial, sans-serif; background: #f9f9f9; padding: 24px; border-radius: 8px; max-width: 600px; margin: auto;">
-              <h2 style="color: #b91c1c;">Your Contribution Has Been Rejected</h2>
-              <p>Hi <strong>${recipientName}</strong>,</p>
-              <p>Your open contribution <b>${fileName}</b> on <b>RVCE Utility</b> has been <b>rejected</b> by the admin.</p>
-              <ul style="padding-left: 20px;">
-                <li><b>File Name:</b> ${fileName}</li>
-                <li><b>Status:</b> Rejected</li>
-                <li><b>Preview Link:</b> <a href="${previewLink}" target="_blank">View Resource</a></li>
-              </ul>
-              ${
-                adminComment
-                  ? `<div style='margin-top:16px;'><b>Admin Comment:</b><br/>${adminComment}</div>`
-                  : ""
-              }
-              <div style="margin: 32px 0 16px 0; text-align: center;">
-                <a href="https://rvce-utility.vercel.app/contributors" style="background: #b91c1c; color: #fff; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block;">Go to RVCE Utility</a>
-              </div>
-              <p style="margin-top: 24px;">If you have questions, please contact the admin.<br/>— The RVCE Utility Team</p>
-            </div>
-          `;
-          text = `Hi ${recipientName},\n\nYour open contribution \"${fileName}\" on RVCE Utility has been rejected by the admin.\n\nFile Name: ${fileName}\nStatus: Rejected\nPreview Link: ${previewLink}\n${
-            adminComment ? `\nAdmin Comment: ${adminComment}\n` : ""
-          }\nYou can visit RVCE Utility at: https://rvce-utility.vercel.app/contributors\n\nIf you have questions, please contact the admin.\n— The RVCE Utility Team`;
-        }
-        await sendMail({
-          to: user.email,
-          subject,
-          text,
-          html,
-        });
-      }
-
-      await user.save();
+    const names = new Map<string, string>();
+    const files: { id: string; name: string }[] = [];
+    for (const item of items) {
+      const c = await loadContribution(item);
+      if (!c) return fail("Contribution not found", 404);
+      if (["approved", "rejected"].includes(c.record.status))
+        return fail(`"${c.record.fileName}" was already ${c.record.status}`, 409);
+      const name = (item.fileName ?? c.record.fileName).trim();
+      if (!name) return fail("File name cannot be empty", 400);
+      names.set(item.contributionId, name);
+      files.push({ id: c.record.fileId, name });
     }
 
-    return NextResponse.json({ success: true });
+    if (status === "approved") await publish(files, folderId!);
+
+    // Reload each one: items often share the same user document.
+    const done: LoadedContribution[] = [];
+    for (const item of items) {
+      const c = await loadContribution(item);
+      if (!c) return fail("Contribution not found", 404);
+      c.record.status = status;
+      if (status === "approved") {
+        c.record.fileName = names.get(item.contributionId);
+        await creditContributor(c);
+      } else {
+        c.record.rejectionComment = rejectionComment;
+      }
+      await c.save();
+      done.push(c);
+    }
+
+    let emailFailed = false;
+    if (body.sendEmail) {
+      for (const email of new Set(done.map((c) => c.email))) {
+        const mine = done.filter((c) => c.email === email);
+        const result = await sendDecisionEmail(
+          mine[0],
+          mine.map((c) => c.record),
+          status,
+          [
+            { label: "Reason", text: rejectionComment },
+            { label: "Admin comment", text: body.adminComment },
+          ],
+        );
+        if (!result.success) emailFailed = true;
+      }
+    }
+
+    return NextResponse.json({ success: true, emailFailed });
   } catch (error) {
     console.error("Error updating contribution status:", error);
-    return NextResponse.json(
-      { error: "Failed to update contribution status" },
-      { status: 500 }
+    return fail(
+      error instanceof Error ? error.message : "Failed to update contribution",
+      500,
     );
   }
 }
 
-function determineRequestStatus(documents: DocumentItem[]): string {
-  const allFilesAccepted = documents.every((doc) =>
-    doc.files.some((file) => file.status === "approved")
-  );
+async function publish(files: { id: string; name: string }[], folderId: string) {
+  let { content, sha } = await readTree();
+  const folder = listFolders(content).find((f) => f.id === folderId);
+  if (!folder) throw new Error("That folder is not in the published resources");
 
-  const allFilesReviewing = documents.every((doc) =>
-    doc.files.some((file) => file.status === "reviewing")
-  );
+  const nodes: TreeNode[] = [];
+  for (const f of files) nodes.push(await moveFile(f.id, folderId, f.name));
 
-  if (allFilesAccepted) return "completed";
-  if (allFilesReviewing) return "reviewing";
-  return "pending"; // Default status
+  for (let attempt = 1; ; attempt++) {
+    const next = placeFiles(content, folderId, nodes);
+    if (JSON.stringify(next) === JSON.stringify(content)) return;
+    try {
+      await updateGitHubFile(
+        TREE_PATH,
+        next,
+        `Add ${nodes.length} file(s) to ${folder.path.join(" / ")}`,
+        sha,
+      );
+      return;
+    } catch (error) {
+      // 409: someone else committed since we read the file
+      if (attempt === 3 || !String(error).includes("error: 409")) throw error;
+      ({ content, sha } = await readTree());
+    }
+  }
 }
