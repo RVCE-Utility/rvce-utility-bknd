@@ -130,7 +130,7 @@ export function ReviewGroup({
                 disabled={busy}
                 aria-label={`File name for ${f.fileName}`}
               />
-              <Button asChild size="sm" variant="outline">
+              <Button asChild size="sm" variant="outline" className="gap-1.5">
                 <a href={f.webViewLink} target="_blank" rel="noreferrer">
                   <Eye className="h-3 w-3" />
                   View
@@ -195,7 +195,7 @@ export function ReviewGroup({
                 size="sm"
                 onClick={() => submit("rejected")}
                 disabled={busy || !reason.trim() || !chosen.length}
-                className="bg-red-600 hover:bg-red-700"
+                className="gap-1.5 bg-red-600 hover:bg-red-700"
               >
                 {busy && <Loader2 className="h-3 w-3 animate-spin" />}
                 Reject {chosen.length} file(s)
@@ -220,7 +220,7 @@ export function ReviewGroup({
                   !chosen.length ||
                   chosen.some((f) => !nameOf(f).trim())
                 }
-                className="bg-green-600 hover:bg-green-700"
+                className="gap-1.5 bg-green-600 hover:bg-green-700"
               >
                 {busy ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -234,7 +234,7 @@ export function ReviewGroup({
                 variant="outline"
                 onClick={() => setRejecting(true)}
                 disabled={busy || !chosen.length}
-                className="text-red-600 hover:text-red-700"
+                className="gap-1.5 text-red-600 hover:text-red-700"
               >
                 <XCircle className="h-3 w-3" />
                 Reject
@@ -275,7 +275,7 @@ export function ReviewQueue({
           <option key={f.id} value={label(f)} />
         ))}
       </datalist>
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
         {[...groups].map(([key, files]) => (
           <ReviewGroup key={key} files={files} folders={folders} onDone={onDone} />
         ))}

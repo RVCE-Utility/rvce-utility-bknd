@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Tailwind 4 only reads the config when it is loaded here. */
+@config "../tailwind.config.ts";
 
 @layer base {
   :root {
@@ -54,6 +56,13 @@
     --chart-3: 30 80% 55%;
     --chart-4: 280 65% 60%;
     --chart-5: 340 75% 55%;
+  }
+
+  /* Tailwind 4 defaults borders to the text colour. */
+  *,
+  ::before,
+  ::after {
+    border-color: hsl(var(--border));
   }
 
   body {

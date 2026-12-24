@@ -199,7 +199,11 @@ export function CourseManager() {
                   disabled={busy}
                 />
               )}
-              <Button type="submit" disabled={busy || !name.trim()}>
+              <Button
+                type="submit"
+                disabled={busy || !name.trim()}
+                className="gap-1.5"
+              >
                 <Plus className="h-4 w-4" />
                 {isYear ? "Add semester" : `Add to ${group?.name ?? parent?.path[1]}`}
               </Button>

@@ -89,7 +89,11 @@ export function DriveSync() {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => call()} disabled={busy !== null}>
+          <Button
+            onClick={() => call()}
+            disabled={busy !== null}
+            className="gap-2"
+          >
             {busy === "check" ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
@@ -175,7 +179,7 @@ export function DriveSync() {
             <Button
               onClick={() => call(preview.token)}
               disabled={busy !== null || (preview.largeRemoval && !confirmed)}
-              className="bg-green-600 hover:bg-green-700"
+              className="gap-2 bg-green-600 hover:bg-green-700"
             >
               {busy === "publish" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
