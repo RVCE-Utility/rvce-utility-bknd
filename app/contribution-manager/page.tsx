@@ -61,6 +61,12 @@ export default function ContributionManager() {
       .catch(() => toast.error("Failed to load the folder list"));
   }, []);
 
+  const addFolders = (created: FolderOption[]) =>
+    setFolders((prev) => [
+      ...prev,
+      ...created.filter((c) => !prev.some((f) => f.id === c.id)),
+    ]);
+
   const fetchContributions = async () => {
     setLoading(true);
     try {
@@ -230,6 +236,7 @@ export default function ContributionManager() {
                 (c) => c.status === "pending"
               )}
               folders={folders}
+              onFolders={addFolders}
               onDone={fetchContributions}
             />
             <ReviewingContributions
@@ -302,6 +309,7 @@ export default function ContributionManager() {
                 (c) => c.status === "reviewing"
               )}
               folders={folders}
+              onFolders={addFolders}
               onDone={fetchContributions}
             />
             <ApprovedContributions

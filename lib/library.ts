@@ -18,6 +18,7 @@ export interface TreeNode {
 export interface FolderOption {
   id: string;
   path: string[];
+  choose?: true;
 }
 
 const isFolder = (n: TreeNode) => n.mimeType === FOLDER_MIME;
@@ -28,7 +29,7 @@ export function listFolders(
 ): FolderOption[] {
   return nodes.filter((n) => isFolder(n) && !n.link).flatMap((n) => {
     const path = [...parent, n.name];
-    return [{ id: n.id, path }, ...listFolders(n.children, path)];
+    return [{ id: n.id, path, choose: n.choose }, ...listFolders(n.children, path)];
   });
 }
 
@@ -68,6 +69,108 @@ const DOC_FOLDERS: Record<string, RegExp> = {
   Textbook: /text ?book/i,
 };
 
+/** Folders in a contribution's semester; `own` are those of its branch. */
+export function semestersFor(
+  folders: FolderOption[],
+  c: { semester: string; branch: string },
+) {
+  const all = folders.filter((f) => {
+    const name = f.path[1] || "";
+    if (c.semester === "1") return /^c\b.*cycle/i.test(name);
+    if (c.semester === "2") return /^p\b.*cycle/i.test(name);
+    return name.startsWith(`${c.semester}-Sem`);
+  });
+  const cycle = c.semester === "1" || c.semester === "2";
+  const own = all.filter(
+    (f) =>
+      f.path.length === 2 &&
+      (cycle ||
+        f.path[1].toUpperCase().split("-").includes(c.branch.toUpperCase())),
+  );
+  return { all, own };
+}
+
+const last = (f: FolderOption) => f.path[f.path.length - 1];
+
+const childrenOf = (folders: FolderOption[], parent: FolderOption) => {
+  const prefix = parent.path.join("\0") + "\0";
+  return folders.filter(
+    (f) =>
+      f.path.length === parent.path.length + 1 &&
+      f.path.join("\0").startsWith(prefix),
+  );
+};
+
+/** The Notes/QP/Lab folder inside a subject, or the subject itself. */
+export function docFolder(
+  folders: FolderOption[],
+  subject: FolderOption,
+  docType: string,
+): FolderOption {
+  const children = childrenOf(folders, subject);
+  const pattern = DOC_FOLDERS[docType];
+  return (
+    children.find((f) => norm(last(f)) === norm(docType)) ||
+    (pattern && children.find((f) => pattern.test(last(f)))) ||
+    subject
+  );
+}
+
+const FILLER = new Set(
+  "a an and for in of the to with basic engineering engineers fundamentals introduction principles".split(
+    " ",
+  ),
+);
+const words = (s: string) =>
+  s
+    .replace(/\(.*?\)/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w && !FILLER.has(w));
+
+/** "dbms" fits "database management systems": same start, letters in order. */
+const isShortFor = (short: string[], long: string[]) => {
+  if (short.length !== 1 || long.length < 2) return false;
+  const [acronym] = short;
+  if (acronym.length < long.length || acronym.length > 6) return false;
+  let at = 0;
+  for (const ch of long.join("")) {
+    if (ch === acronym[at]) at++;
+    else if (at === 0) return false;
+  }
+  return at === acronym.length;
+};
+
+/** Subjects in the same semester that may be the one being created. */
+export function similarSubjects(
+  folders: FolderOption[],
+  parent: FolderOption,
+  name: string,
+  code: string,
+): FolderOption[] {
+  const semester = folders.find(
+    (f) =>
+      f.path.length === 2 &&
+      f.path[0] === parent.path[0] &&
+      f.path[1] === parent.path[1],
+  );
+  if (!semester) return [];
+  const mine = words(name);
+  return childrenOf(folders, semester)
+    .flatMap((f) => (f.choose ? childrenOf(folders, f) : [f]))
+    .filter((f) => {
+      const theirs = words(last(f));
+      return (
+        (norm(code).length >= 5 && norm(last(f)).includes(norm(code))) ||
+        mine.join("") === theirs.join("") ||
+        mine.some((w) => w.length >= 4 && theirs.includes(w)) ||
+        isShortFor(mine, theirs) ||
+        isShortFor(theirs, mine)
+      );
+    });
+}
+
 /** Best guess for where an upload belongs, or null when unsure. */
 export function suggestFolder(
   folders: FolderOption[],
@@ -79,20 +182,11 @@ export function suggestFolder(
     docType: string;
   },
 ): FolderOption | null {
-  const inSemester = (f: FolderOption) => {
-    const name = f.path[1] || "";
-    if (c.semester === "1") return /^c\b.*cycle/i.test(name);
-    if (c.semester === "2") return /^p\b.*cycle/i.test(name);
-    return name.startsWith(`${c.semester}-Sem`);
-  };
-  const inBranch = (f: FolderOption) =>
-    f.path[1].toUpperCase().split("-").includes(c.branch.toUpperCase());
-
   // path = [year, semester, subject, ...]
-  const semester = folders.filter((f) => f.path.length > 2 && inSemester(f));
-  const own = semester.filter(inBranch);
-  const scope = own.length ? own : semester;
-  const last = (f: FolderOption) => f.path[f.path.length - 1];
+  const { all, own } = semestersFor(folders, c);
+  const semester = all.filter((f) => f.path.length > 2);
+  const mine = semester.filter((f) => own.some((o) => o.path[1] === f.path[1]));
+  const scope = mine.length ? mine : semester;
   const shallowest = (list: FolderOption[]) =>
     [...list].sort((a, b) => a.path.length - b.path.length)[0];
 
@@ -118,18 +212,7 @@ export function suggestFolder(
       ));
   if (!subject) return null;
 
-  const prefix = subject.path.join("\0") + "\0";
-  const children = folders.filter(
-    (f) =>
-      f.path.length === subject.path.length + 1 &&
-      f.path.join("\0").startsWith(prefix),
-  );
-  const pattern = DOC_FOLDERS[c.docType];
-  return (
-    children.find((f) => norm(last(f)) === norm(c.docType)) ||
-    (pattern && children.find((f) => pattern.test(last(f)))) ||
-    subject
-  );
+  return docFolder(folders, subject, c.docType);
 }
 
 export interface TreeChange {

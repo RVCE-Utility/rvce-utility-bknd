@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { CheckCircle, Eye, Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
-import { FolderOption, suggestFolder } from "@/lib/library";
+import { NewSubject } from "@/components/NewSubject";
+import { docFolder, FolderOption, suggestFolder } from "@/lib/library";
 
 const label = (f: FolderOption) => f.path.join(" / ");
 
@@ -16,10 +17,12 @@ const label = (f: FolderOption) => f.path.join(" / ");
 export function ReviewGroup({
   files,
   folders,
+  onFolders,
   onDone,
 }: {
   files: any[];
   folders: FolderOption[];
+  onFolders: (created: FolderOption[]) => void;
   onDone: () => Promise<void> | void;
 }) {
   const first = files[0];
@@ -35,6 +38,12 @@ export function ReviewGroup({
   const [typedFolder, setTypedFolder] = useState<string | null>(null);
   const folderText = typedFolder ?? (suggestion ? label(suggestion) : "");
   const folder = byLabel.get(folderText);
+
+  const [creating, setCreating] = useState(false);
+  const choose = (all: FolderOption[], subject: FolderOption) => {
+    setTypedFolder(label(docFolder(all, subject, first.docType)));
+    setCreating(false);
+  };
 
   const [names, setNames] = useState<Record<string, string>>({});
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
@@ -102,6 +111,7 @@ export function ReviewGroup({
         <CardTitle className="flex flex-wrap items-center gap-2 text-base">
           {first.subject} ({first.subjectCode})
           <Badge variant="outline">{first.docType}</Badge>
+          {folders.length > 0 && !suggestion && <Badge>New subject</Badge>}
         </CardTitle>
         <p className="text-sm text-gray-600">
           {first.branch}, semester {first.semester}. From{" "}
@@ -157,10 +167,32 @@ export function ReviewGroup({
             <p className="mt-1 text-xs text-amber-700">
               {folderText
                 ? "Pick a folder from the list."
-                : "No matching folder found. Pick one from the list."}
+                : "No matching folder found. Pick one, or create the subject."}
             </p>
           )}
+          {!creating && folders.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setCreating(true)}
+              disabled={busy}
+              className="mt-1 text-sm text-blue-700 underline"
+            >
+              Create this subject
+            </button>
+          )}
         </div>
+        {creating && (
+          <NewSubject
+            contribution={first}
+            folders={folders}
+            onUse={(subject) => choose(folders, subject)}
+            onCreated={(subject, all) => {
+              onFolders(all);
+              choose(all, subject);
+            }}
+            onCancel={() => setCreating(false)}
+          />
+        )}
 
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -251,11 +283,13 @@ export function ReviewQueue({
   title,
   contributions,
   folders,
+  onFolders,
   onDone,
 }: {
   title: string;
   contributions: any[];
   folders: FolderOption[];
+  onFolders: (created: FolderOption[]) => void;
   onDone: () => Promise<void> | void;
 }) {
   if (!contributions.length) return null;
@@ -277,7 +311,13 @@ export function ReviewQueue({
       </datalist>
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
         {[...groups].map(([key, files]) => (
-          <ReviewGroup key={key} files={files} folders={folders} onDone={onDone} />
+          <ReviewGroup
+            key={key}
+            files={files}
+            folders={folders}
+            onFolders={onFolders}
+            onDone={onDone}
+          />
         ))}
       </div>
     </div>

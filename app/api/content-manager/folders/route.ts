@@ -49,20 +49,31 @@ export async function POST(request: NextRequest) {
     if (!parent) return fail("Folder is not published", 404);
 
     const existing = await listSubfolders(parent.id);
-    if (existing.some((f) => f.name.trim().toLowerCase() === name.toLowerCase()))
-      return fail(`"${name}" already exists there`, 409);
+    const same = existing.find(
+      (f) => f.name.trim().toLowerCase() === name.toLowerCase(),
+    );
+    if (same)
+      return NextResponse.json(
+        {
+          error: `"${name}" already exists there`,
+          existing: { ...same, children: await listSubfolders(same.id) },
+        },
+        { status: 409 },
+      );
 
     const id = await createFolder(name, parent.id);
+    const children: { id: string; name: string }[] = [];
     let warning: string | undefined;
     if (parent.path.length > 1) {
       try {
-        for (const sub of SUBJECT_FOLDERS) await createFolder(sub, id);
+        for (const sub of SUBJECT_FOLDERS)
+          children.push({ id: await createFolder(sub, id), name: sub });
       } catch (error) {
         console.error("Error creating subfolders:", error);
         warning = "Created, but some of its subfolders are missing";
       }
     }
-    return NextResponse.json({ id, warning });
+    return NextResponse.json({ id, name, children, warning });
   } catch (error) {
     return serverError(error);
   }

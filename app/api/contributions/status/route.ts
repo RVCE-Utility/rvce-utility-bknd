@@ -8,7 +8,7 @@ import {
   sendDecisionEmail,
 } from "@/lib/contributions";
 import { readTree, updateGitHubFile } from "@/lib/github";
-import { moveFile } from "@/lib/google-drive";
+import { buildTree, getFileMetadata, moveFile } from "@/lib/google-drive";
 import { listFolders, placeFiles, TREE_PATH, TreeNode } from "@/lib/library";
 
 export const maxDuration = 60;
@@ -104,22 +104,56 @@ export async function POST(request: NextRequest) {
   }
 }
 
+/**
+ * A folder created in Drive but not published yet: the unpublished subject
+ * around it, and the published semester or elective group it goes in.
+ */
+async function unpublishedSubject(content: TreeNode[], folderId: string) {
+  const published = new Map(listFolders(content).map((f) => [f.id, f.path]));
+  let id = folderId;
+  for (let depth = 0; depth < 3; depth++) {
+    const parentId = (await getFileMetadata(id)).parents?.[0];
+    if (!parentId) break;
+    const path = published.get(parentId);
+    if (path) {
+      if (path.length < 2) break; // subjects only, not whole semesters
+      const [node] = await buildTree([id]);
+      const inside = node ? listFolders([node]) : [];
+      if (!inside.some((f) => f.id === folderId)) break;
+      if (inside.some((f) => published.has(f.id)))
+        throw new Error("Folders were moved in Drive. Run Sync from Drive first");
+      return { node, parentId };
+    }
+    id = parentId;
+  }
+  throw new Error("That folder is not in the published resources");
+}
+
 async function publish(files: { id: string; name: string }[], folderId: string) {
   let { content, sha } = await readTree();
-  const folder = listFolders(content).find((f) => f.id === folderId);
-  if (!folder) throw new Error("That folder is not in the published resources");
+  const isPublished = (id: string) =>
+    listFolders(content).some((f) => f.id === id);
+  const created = isPublished(folderId)
+    ? null
+    : await unpublishedSubject(content, folderId);
 
   const nodes: TreeNode[] = [];
   for (const f of files) nodes.push(await moveFile(f.id, folderId, f.name));
 
   for (let attempt = 1; ; attempt++) {
-    const next = placeFiles(content, folderId, nodes);
+    // Checked on every attempt: another approval may have just published it.
+    const base =
+      created && !isPublished(created.node.id)
+        ? placeFiles(content, created.parentId, [created.node])
+        : content;
+    const next = placeFiles(base, folderId, nodes);
     if (JSON.stringify(next) === JSON.stringify(content)) return;
+    const path = listFolders(next).find((f) => f.id === folderId)!.path;
     try {
       await updateGitHubFile(
         TREE_PATH,
         next,
-        `Add ${nodes.length} file(s) to ${folder.path.join(" / ")}`,
+        `Add ${nodes.length} file(s) to ${path.join(" / ")}`,
         sha,
       );
       return;
