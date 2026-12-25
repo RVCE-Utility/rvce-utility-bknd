@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { ReviewQueue } from "@/components/ReviewGroup";
-import { FolderOption } from "@/lib/library";
+import { FolderOption, repeatedUploads } from "@/lib/library";
 import { Search, RefreshCw, Users, FileText, Filter } from "lucide-react";
 import { toast } from "sonner";
 import PendingContributions from "./PendingContributions";
@@ -235,6 +235,7 @@ export default function ContributionManager() {
               contributions={openContributions.filter(
                 (c) => c.status === "pending"
               )}
+              repeats={repeatedUploads(openContributions)}
               folders={folders}
               onFolders={addFolders}
               onDone={fetchContributions}
@@ -308,6 +309,7 @@ export default function ContributionManager() {
               contributions={requestContributions.filter(
                 (c) => c.status === "reviewing"
               )}
+              repeats={repeatedUploads(requestContributions)}
               folders={folders}
               onFolders={addFolders}
               onDone={fetchContributions}

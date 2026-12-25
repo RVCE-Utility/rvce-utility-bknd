@@ -16,11 +16,13 @@ const label = (f: FolderOption) => f.path.join(" / ");
 /** Files uploaded together: pick a folder once, approve or reject in one go. */
 export function ReviewGroup({
   files,
+  repeats,
   folders,
   onFolders,
   onDone,
 }: {
   files: any[];
+  repeats: Set<string>;
   folders: FolderOption[];
   onFolders: (created: FolderOption[]) => void;
   onDone: () => Promise<void> | void;
@@ -46,7 +48,9 @@ export function ReviewGroup({
   };
 
   const [names, setNames] = useState<Record<string, string>>({});
-  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [skipped, setSkipped] = useState<Set<string>>(
+    () => new Set(files.filter((f) => repeats.has(f._id)).map((f) => f._id)),
+  );
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [sendEmail, setSendEmail] = useState(false);
@@ -54,6 +58,7 @@ export function ReviewGroup({
   const [busy, setBusy] = useState(false);
 
   const chosen = files.filter((f) => !skipped.has(f._id));
+  const copies = files.filter((f) => repeats.has(f._id));
   const nameOf = (f: any) => names[f._id] ?? f.fileName;
 
   const toggle = (fileId: string) =>
@@ -63,14 +68,18 @@ export function ReviewGroup({
       return next;
     });
 
-  const submit = async (status: "approved" | "rejected") => {
+  const submit = async (
+    status: "approved" | "rejected",
+    picked = chosen,
+    why = reason,
+  ) => {
     setBusy(true);
     try {
       const res = await fetch("/api/contributions/status", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          items: chosen.map((f) => ({
+          items: picked.map((f) => ({
             contributionId: f._id,
             requestId: f.requestId,
             documentId: f.documentId,
@@ -78,7 +87,7 @@ export function ReviewGroup({
           })),
           status,
           folderId: folder?.id,
-          rejectionComment: status === "rejected" ? reason : undefined,
+          rejectionComment: status === "rejected" ? why : undefined,
           sendEmail,
           adminComment: sendEmail ? adminComment : undefined,
         }),
@@ -87,8 +96,8 @@ export function ReviewGroup({
       if (!res.ok) throw new Error(data.error);
       toast.success(
         status === "approved"
-          ? `${chosen.length} file(s) moved and published`
-          : `${chosen.length} file(s) rejected`,
+          ? `${picked.length} file(s) moved and published`
+          : `${picked.length} file(s) rejected`,
       );
       if (data.emailFailed) toast.warning("Saved, but the email was not sent");
       setRejecting(false);
@@ -140,6 +149,11 @@ export function ReviewGroup({
                 disabled={busy}
                 aria-label={`File name for ${f.fileName}`}
               />
+              {repeats.has(f._id) && (
+                <Badge variant="outline" className="shrink-0 text-amber-700">
+                  Sent before
+                </Badge>
+              )}
               <Button asChild size="sm" variant="outline" className="gap-1.5">
                 <a href={f.webViewLink} target="_blank" rel="noreferrer">
                   <Eye className="h-3 w-3" />
@@ -271,6 +285,18 @@ export function ReviewGroup({
                 <XCircle className="h-3 w-3" />
                 Reject
               </Button>
+              {copies.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    submit("rejected", copies, "You already uploaded this file")
+                  }
+                  disabled={busy}
+                >
+                  Reject {copies.length} repeated file(s)
+                </Button>
+              )}
             </>
           )}
         </div>
@@ -282,12 +308,14 @@ export function ReviewGroup({
 export function ReviewQueue({
   title,
   contributions,
+  repeats,
   folders,
   onFolders,
   onDone,
 }: {
   title: string;
   contributions: any[];
+  repeats: Set<string>;
   folders: FolderOption[];
   onFolders: (created: FolderOption[]) => void;
   onDone: () => Promise<void> | void;
@@ -314,6 +342,7 @@ export function ReviewQueue({
           <ReviewGroup
             key={key}
             files={files}
+            repeats={repeats}
             folders={folders}
             onFolders={onFolders}
             onDone={onDone}

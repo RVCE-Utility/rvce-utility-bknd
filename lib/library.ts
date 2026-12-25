@@ -257,3 +257,28 @@ export function diffTrees(before: TreeNode[], after: TreeNode[]): TreeChange[] {
       changes.push({ kind: "removed", folder: isFolder(b.node), path: b.path });
   return changes;
 }
+
+/** Ids of pending uploads the same student already sent, by name and subject. */
+export function repeatedUploads(contributions: any[]): Set<string> {
+  const seen = new Set<string>();
+  const repeats = new Set<string>();
+  const time = (c: any) => new Date(c.uploadedAt || c.contributedAt || 0).getTime();
+  // approved first, so a pending copy of a published file counts as the repeat
+  const order = contributions
+    .filter((c) => c.status !== "rejected")
+    .sort(
+      (a, b) =>
+        Number(b.status === "approved") - Number(a.status === "approved") ||
+        time(a) - time(b),
+    );
+  for (const c of order) {
+    // subjects without a code are all sent as "NA"
+    const subject = c.subjectCode === "NA" ? c.subject : c.subjectCode;
+    const key = [c.contributorEmail, subject, c.docType, c.fileName]
+      .map((v) => String(v).trim().toLowerCase())
+      .join("\0");
+    if (seen.has(key) && c.status !== "approved") repeats.add(c._id);
+    seen.add(key);
+  }
+  return repeats;
+}
